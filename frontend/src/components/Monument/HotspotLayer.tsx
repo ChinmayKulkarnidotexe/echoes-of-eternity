@@ -36,7 +36,9 @@ export const HotspotLayer: React.FC<Props> = ({
   const frameRef = useRef<number | null>(null);
 
   const activeRef = useRef(activeHotspotId);
-  activeRef.current = activeHotspotId;
+  useEffect(() => {
+    activeRef.current = activeHotspotId;
+  }, [activeHotspotId]);
 
   useEffect(() => {
     // Reused between frames so the positioning loop allocates nothing.

@@ -360,18 +360,3 @@ the microphone.
 
 ---
 
-## Known loose ends
-
-Honest notes on the current state, rather than a clean-looking omission:
-
-- **`google-genai` install needed in existing venvs.** The backend code and
-  `requirements.txt` are migrated from `google-generativeai` to `google-genai`.
-  If your virtual environment was created before this migration, run
-  `pip install -r requirements.txt` inside `backend/`.
-- **Voice input's happy path is unverified.** Both the monument HUD/hotspots
-  and `PaintingAskBar` now share `useVoiceInput`, and its failure handling is
-  tested; actual transcription still needs a real microphone and a granted
-  permission prompt in Chrome or Edge.
-- **Pre-existing React lint warnings.** `npm run lint` reports 0 errors and 9
-  non-blocking warnings (mostly inside `PaintingViewer.tsx`, `NarrationBar.tsx`,
-  and `MonumentExperience.tsx`).

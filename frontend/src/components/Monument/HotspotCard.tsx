@@ -1,10 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Mic, MicOff, Send, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  Compass,
+  Crown,
+  Flame,
+  Landmark,
+  Link2Off,
+  Loader2,
+  Mic,
+  MicOff,
+  ScrollText,
+  Send,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type { Hotspot } from '../../types';
 import { askQuestion } from '../../services/api';
 import { speak, stopSpeaking } from '../../services/speech';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
-import { hotspotIcon } from './icons';
 
 interface Props {
   hotspot: Hotspot;
@@ -19,23 +33,40 @@ interface Props {
  * feature they clicked — the answer is grounded server-side in that hotspot's
  * facts via `/ask` with `context_type: "hotspot"`.
  */
+const HotspotGlyph: React.FC<{ slug: string }> = ({ slug }) => {
+  switch (slug) {
+    case 'flame':
+      return <Flame className="w-4 h-4" strokeWidth={1.5} />;
+    case 'crown':
+      return <Crown className="w-4 h-4" strokeWidth={1.5} />;
+    case 'tablet':
+      return <ScrollText className="w-4 h-4" strokeWidth={1.5} />;
+    case 'chains':
+      return <Link2Off className="w-4 h-4" strokeWidth={1.5} />;
+    case 'pedestal':
+      return <Landmark className="w-4 h-4" strokeWidth={1.5} />;
+    default:
+      return <Compass className="w-4 h-4" strokeWidth={1.5} />;
+  }
+};
+
 export const HotspotCard: React.FC<Props> = ({ hotspot, lang = 'en-US', onClose }) => {
-  const Icon = hotspotIcon(hotspot.icon);
-  const [speaking, setSpeaking] = useState(false);
+  const [speaking, setSpeaking] = useState(true);
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
 
   // Read the summary aloud on open — the guide "noticing" what you pointed at.
+  // Component is keyed by `hotspot.id` in MonumentExperience, so state resets cleanly.
   useEffect(() => {
-    setAnswer(null);
-    setQuestion('');
+    let cancelled = false;
     const handle = speak(`${hotspot.name}. ${hotspot.summary}`, { lang });
-    setSpeaking(true);
-    handle.done.then(() => setSpeaking(false));
+    handle.done.then(() => {
+      if (!cancelled) setSpeaking(false);
+    });
     return () => {
+      cancelled = true;
       handle.cancel();
-      setSpeaking(false);
     };
   }, [hotspot.id, hotspot.name, hotspot.summary, lang]);
 
@@ -110,7 +141,7 @@ export const HotspotCard: React.FC<Props> = ({ hotspot, lang = 'en-US', onClose 
             }}
             aria-hidden="true"
           >
-            <Icon className="w-4 h-4" strokeWidth={1.5} />
+            <HotspotGlyph slug={hotspot.icon} />
           </span>
           <div className="flex flex-col gap-0.5">
             <span className="text-[10px] uppercase tracking-[0.22em] text-amber-500/70">

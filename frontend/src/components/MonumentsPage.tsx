@@ -23,7 +23,7 @@ export interface MonumentData {
  * `tour_data.py`, so listing a monument without one would offer the visitor a
  * tour that cannot run. Add the route there first, then add the card here.
  */
-export const MONUMENTS: MonumentData[] = [
+const MONUMENTS: MonumentData[] = [
   {
     id: 1,
     name: 'Statue of Liberty',

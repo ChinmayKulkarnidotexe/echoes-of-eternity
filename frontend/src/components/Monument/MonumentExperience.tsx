@@ -197,7 +197,7 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
   // -------------------------------------------------------------------------
   // Mode 2 — guided walk
   // -------------------------------------------------------------------------
-  const waypoints = bundle?.tour.waypoints ?? [];
+  const waypoints = useMemo(() => bundle?.tour.waypoints ?? [], [bundle]);
   const waypoint = waypoints[Math.min(waypointIndex, Math.max(0, waypoints.length - 1))];
 
   const enterFreeRoam = useCallback(() => {
@@ -227,11 +227,22 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
 
   const handleWaypointComplete = useCallback(() => {
     if (waypointIndex < waypoints.length - 1) {
-      setWaypointIndex((index) => index + 1);
+      const nextIndex = waypointIndex + 1;
+      const next = waypoints[nextIndex];
+      setWaypointIndex(nextIndex);
+      if (next) {
+        setSvTarget({
+          panoId: next.pano_id,
+          heading: next.heading,
+          pitch: next.pitch,
+          zoom: next.zoom,
+          settle: true,
+        });
+      }
     } else {
       enterFreeRoam();
     }
-  }, [waypointIndex, waypoints.length, enterFreeRoam]);
+  }, [waypointIndex, waypoints, enterFreeRoam]);
 
   const tourNarration = useNarration({
     legKey: `tour-${waypoint?.id ?? 'none'}-${accent.code}`,
@@ -244,28 +255,16 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
     onComplete: handleWaypointComplete,
   });
 
-  // Move the camera as the walk advances.
-  useEffect(() => {
-    if (mode !== 'tour' || !waypoint) return;
-    setSvTarget({
-      panoId: waypoint.pano_id,
-      heading: waypoint.heading,
-      pitch: waypoint.pitch,
-      zoom: waypoint.zoom,
-      settle: true,
-    });
-  }, [mode, waypoint]);
-
   // -------------------------------------------------------------------------
   // Mode 3 — free roam
   // -------------------------------------------------------------------------
-  const [freeRoamGreeted, setFreeRoamGreeted] = useState(false);
+  const freeRoamGreetedRef = useRef(false);
 
   useEffect(() => {
-    if (mode !== 'freeroam' || freeRoamGreeted || transition) return;
-    setFreeRoamGreeted(true);
+    if (mode !== 'freeroam' || freeRoamGreetedRef.current || transition) return;
+    freeRoamGreetedRef.current = true;
     if (!muted) speak(FREE_ROAM_WELCOME, { lang: accent.code });
-  }, [mode, freeRoamGreeted, transition, muted, accent.code]);
+  }, [mode, transition, muted, accent.code]);
 
   /** Turn to face a hotspot without loading a new panorama. */
   const lookAtHotspot = useCallback(
@@ -299,7 +298,7 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
   const replayTour = useCallback(() => {
     setWaypointIndex(0);
     setActiveHotspot(null);
-    setFreeRoamGreeted(false);
+    freeRoamGreetedRef.current = false;
     setPaused(false);
     const first = bundle?.tour.waypoints[0];
     if (first) {
@@ -620,6 +619,7 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
 
       {activeHotspot && mode === 'freeroam' && (
         <HotspotCard
+          key={activeHotspot.id}
           hotspot={activeHotspot}
           lang={accent.code}
           onClose={() => setActiveHotspot(null)}

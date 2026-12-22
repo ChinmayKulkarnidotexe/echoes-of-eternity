@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronsRight, Pause, Play, SkipForward, Volume2, VolumeX } from 'lucide-react';
 
 interface Props {
@@ -44,38 +44,24 @@ export const NarrationBar: React.FC<Props> = ({
   onSecondarySkip,
   secondarySkipLabel = 'Skip ahead',
 }) => {
-  const [revealed, setRevealed] = useState(0);
-  const textRef = useRef(text);
-
-  // Reset the type-on whenever the line changes.
-  useEffect(() => {
-    textRef.current = text;
-    setRevealed(0);
-  }, [text]);
+  const [typedState, setTypedState] = useState({ text, count: 0 });
+  const typedCount = typedState.text === text ? typedState.count : 0;
 
   const voicePaced = speaking && !muted;
-
-  // Voice-paced: follow the narration's own progress. This deliberately sets
-  // state straight from the effect rather than through a timer — `progress`
-  // ticks every animation frame, so any debounce here gets cleared by the next
-  // tick before it can ever fire, and the caption stays empty. `progress` is
-  // frozen while paused, so the caption stops with the voice.
-  useEffect(() => {
-    if (!voicePaced || paused) return;
-    const wanted = Math.round(text.length * Math.min(1, progress * 1.08));
-    setRevealed((current) => Math.max(current, wanted));
-  }, [progress, voicePaced, paused, text]);
+  const revealed = voicePaced
+    ? Math.round(text.length * Math.min(1, progress * 1.08))
+    : typedCount;
 
   // No voice to follow (muted, or speech unsupported): type at reading speed,
   // and stop typing while the tour is held.
   useEffect(() => {
-    if (voicePaced || paused || revealed >= text.length) return;
+    if (voicePaced || paused || typedCount >= text.length) return;
     const handle = window.setTimeout(
-      () => setRevealed((n) => Math.min(text.length, n + 2)),
+      () => setTypedState({ text, count: Math.min(text.length, typedCount + 2) }),
       18,
     );
     return () => window.clearTimeout(handle);
-  }, [revealed, text, voicePaced, paused]);
+  }, [typedCount, text, voicePaced, paused]);
 
   return (
     <div className="absolute bottom-0 left-0 right-0 z-30 pointer-events-none">

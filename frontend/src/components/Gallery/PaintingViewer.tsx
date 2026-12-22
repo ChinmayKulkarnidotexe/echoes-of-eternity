@@ -530,6 +530,12 @@ export const PaintingViewer: React.FC<Props> = ({
   const languageIdRef = useRef(language.id);
   useEffect(() => { languageIdRef.current = language.id; }, [language.id]);
 
+  // Keep refs for mount-only Three.js setup so event handlers never read stale values
+  const currentIndexRef = useRef(currentIndex);
+  useEffect(() => { currentIndexRef.current = currentIndex; }, [currentIndex]);
+  const initialIndexRef = useRef(initialIndex);
+  const initialPaintingsRef = useRef(allPaintings);
+
   // Track first mount so the floor-swap effect skips on initial render
   const isInitialFloorMount = useRef(true);
 
@@ -627,7 +633,8 @@ export const PaintingViewer: React.FC<Props> = ({
     loader.setCrossOrigin('anonymous');
     const langId = languageIdRef.current;
 
-    allPaintings.forEach((p, idx) => {
+    const mountPaintings = initialPaintingsRef.current;
+    mountPaintings.forEach((p, idx) => {
       const canvasMesh = canvasMeshesRef.current[idx];
       if (canvasMesh) {
         loader.load(p.image_path, (tex) => {
@@ -691,7 +698,7 @@ export const PaintingViewer: React.FC<Props> = ({
     cameraRef.current = camera;
 
     // Set initial position based on initialIndex
-    const startStation = STATIONS[initialIndex % STATIONS.length] || STATIONS[0];
+    const startStation = STATIONS[initialIndexRef.current % STATIONS.length] || STATIONS[0];
     const initialMid = new THREE.Vector3()
       .addVectors(startStation.paintingPos, startStation.standFocusPos)
       .multiplyScalar(0.5);
@@ -854,7 +861,8 @@ export const PaintingViewer: React.FC<Props> = ({
     canvasMeshesRef.current = [];
     standGroupsRef.current = [];
 
-    allPaintings.forEach((p, idx) => {
+    const mountPaintings = initialPaintingsRef.current;
+    mountPaintings.forEach((p, idx) => {
       const station = STATIONS[idx % STATIONS.length];
       if (!station) return;
 
@@ -927,7 +935,7 @@ export const PaintingViewer: React.FC<Props> = ({
           fRight.position.set(pw / 2 + ft / 2, 0, -fd / 4);
           paintingGroup.add(fRight);
 
-          if (idx === allPaintings.length - 1) {
+          if (idx === mountPaintings.length - 1) {
             setLoading(false);
           }
         },
@@ -1086,8 +1094,9 @@ export const PaintingViewer: React.FC<Props> = ({
         mouseCoord.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(mouseCoord, cameraRef.current);
 
-        const currentCanvas = canvasMeshesRef.current[currentIndex];
-        const currentStand = standGroupsRef.current[currentIndex];
+        const idx = currentIndexRef.current;
+        const currentCanvas = canvasMeshesRef.current[idx];
+        const currentStand = standGroupsRef.current[idx];
         const targets = [currentCanvas, currentStand].filter(Boolean) as THREE.Object3D[];
 
         const hits = raycaster.intersectObjects(targets, true);
