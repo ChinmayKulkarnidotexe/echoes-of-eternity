@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Landmark, Play, RotateCcw } from 'lucide-react';
-import type { ExperienceBundle, ExperienceMode, Hotspot, LatLng } from '../../types';
+import { ArrowLeft, Globe, Landmark, Play, RotateCcw } from 'lucide-react';
+import type { AccentOption, ExperienceBundle, ExperienceMode, Hotspot, LanguageOption, LatLng } from '../../types';
+import { DEFAULT_ACCENT, DEFAULT_LANGUAGE, LANGUAGES } from '../../data/languages';
 import { fetchExperience } from '../../services/api';
 import { primeVoices, speak, stopSpeaking } from '../../services/speech';
 import { bearing, distanceMeters, pitchToLookAt } from '../../lib/geo';
@@ -56,6 +57,10 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [aerialFailed, setAerialFailed] = useState(false);
+  const [language, setLanguage] = useState<LanguageOption>(DEFAULT_LANGUAGE);
+  const [accent, setAccent] = useState<AccentOption>(DEFAULT_ACCENT);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef<HTMLDivElement>(null);
 
   const [streetViewEntered, setStreetViewEntered] = useState(false);
   const [svTarget, setSvTarget] = useState<StreetViewTarget | null>(null);
@@ -65,13 +70,32 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
 
   const aerialFallbackTimer = useRef<number | null>(null);
 
+  // Close the language dropdown on outside click or Escape.
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(event.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLangMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [langMenuOpen]);
+
   // -------------------------------------------------------------------------
-  // Load the whole experience in one request
+  // Load the whole experience in one request (re-fetches when language changes)
   // -------------------------------------------------------------------------
   useEffect(() => {
     let cancelled = false;
     primeVoices();
-    fetchExperience(monumentId)
+    fetchExperience(monumentId, accent.code)
       .then(({ bundle: loaded, online: isOnline }) => {
         if (cancelled) return;
         setBundle(loaded);
@@ -85,7 +109,7 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
       cancelled = true;
       stopSpeaking();
     };
-  }, [monumentId]);
+  }, [monumentId, accent.code]);
 
   const unlock = useCallback((next: ExperienceMode) => {
     setUnlocked((previous) => {
@@ -147,12 +171,13 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
   }, [beatIndex, beats.length, beginWalk]);
 
   const aerialNarration = useNarration({
-    legKey: `aerial-${beat?.id ?? 'none'}`,
+    legKey: `aerial-${beat?.id ?? 'none'}-${accent.code}`,
     text: beat?.narration ?? '',
     dwellMs: 17000,
     active: started && mode === 'aerial' && !transition && !!beat,
     paused,
     muted,
+    lang: accent.code,
     onComplete: handleBeatComplete,
   });
 
@@ -209,12 +234,13 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
   }, [waypointIndex, waypoints.length, enterFreeRoam]);
 
   const tourNarration = useNarration({
-    legKey: `tour-${waypoint?.id ?? 'none'}`,
+    legKey: `tour-${waypoint?.id ?? 'none'}-${accent.code}`,
     text: waypoint?.narration ?? '',
     dwellMs: (waypoint?.dwell_s ?? 16) * 1000,
     active: started && mode === 'tour' && !transition && !!waypoint,
     paused,
     muted,
+    lang: accent.code,
     onComplete: handleWaypointComplete,
   });
 
@@ -238,8 +264,8 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
   useEffect(() => {
     if (mode !== 'freeroam' || freeRoamGreeted || transition) return;
     setFreeRoamGreeted(true);
-    if (!muted) speak(FREE_ROAM_WELCOME);
-  }, [mode, freeRoamGreeted, transition, muted]);
+    if (!muted) speak(FREE_ROAM_WELCOME, { lang: accent.code });
+  }, [mode, freeRoamGreeted, transition, muted, accent.code]);
 
   /** Turn to face a hotspot without loading a new panorama. */
   const lookAtHotspot = useCallback(
@@ -461,33 +487,92 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
           <ModeStepper active={mode} unlocked={unlocked} onSelect={handleStepperSelect} />
         </div>
 
-        <div className="hidden lg:flex items-center gap-2 pointer-events-auto">
-          {!online && (
-            <span
-              className="px-2.5 py-1.5 rounded-lg text-[10px] text-amber-300/80"
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <div ref={langMenuRef} className="relative">
+            <button
+              id="monument-lang-picker"
+              onClick={() => setLangMenuOpen((open) => !open)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-light text-amber-200 hover:text-amber-100 transition-colors"
               style={{
-                background: 'rgba(120,80,10,0.3)',
-                border: '1px solid rgba(212,175,55,0.22)',
+                background: 'rgba(10,8,5,0.72)',
+                border: '1px solid rgba(212,175,55,0.28)',
+                backdropFilter: 'blur(18px)',
               }}
-              title="FastAPI is not reachable — running on the bundled offline tour script"
+              title="Change narration language"
             >
-              offline script
+              <Globe className="w-3.5 h-3.5 text-amber-400" />
+              <span>{accent.flag}</span>
+              <span className="hidden sm:inline">{language.nativeName}</span>
+            </button>
+
+            {langMenuOpen && (
+              <div
+                className="absolute right-0 top-full mt-2 z-50 w-56 max-h-72 overflow-y-auto thin-scroll rounded-2xl p-1.5 shadow-2xl"
+                style={{
+                  background: 'rgba(12,10,7,0.96)',
+                  border: '1px solid rgba(212,175,55,0.32)',
+                  backdropFilter: 'blur(20px)',
+                }}
+              >
+                {LANGUAGES.map((langOption) => {
+                  const selected = langOption.id === language.id;
+                  return (
+                    <button
+                      key={langOption.id}
+                      onClick={() => {
+                        stopSpeaking();
+                        setLanguage(langOption);
+                        setAccent(langOption.accents[0]);
+                        setLangMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left text-xs transition-colors ${
+                        selected
+                          ? 'bg-amber-500/20 text-amber-200 border border-amber-500/35'
+                          : 'text-stone-300 hover:bg-white/5 border border-transparent'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span>{langOption.flag}</span>
+                        <span>{langOption.nativeName}</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-stone-500">
+                        {langOption.accents[0].code}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden lg:flex items-center gap-2">
+            {!online && (
+              <span
+                className="px-2.5 py-1.5 rounded-lg text-[10px] text-amber-300/80"
+                style={{
+                  background: 'rgba(120,80,10,0.3)',
+                  border: '1px solid rgba(212,175,55,0.22)',
+                }}
+                title="FastAPI is not reachable — running on the bundled offline tour script"
+              >
+                offline script
+              </span>
+            )}
+            <span
+              className="px-2.5 py-1.5 rounded-lg text-[10px] text-stone-500"
+              style={{
+                background: 'rgba(10,8,5,0.7)',
+                border: '1px solid rgba(255,255,255,0.07)',
+              }}
+              title={
+                bundle.live_answers
+                  ? 'Your questions are answered live by Gemini, grounded in this monument’s verified facts'
+                  : 'No Gemini key configured — questions fall back to the verified notes'
+              }
+            >
+              {bundle.live_answers ? 'Ask anything · Gemini' : 'Offline answers'}
             </span>
-          )}
-          <span
-            className="px-2.5 py-1.5 rounded-lg text-[10px] text-stone-500"
-            style={{
-              background: 'rgba(10,8,5,0.7)',
-              border: '1px solid rgba(255,255,255,0.07)',
-            }}
-            title={
-              bundle.live_answers
-                ? 'Your questions are answered live by Gemini, grounded in this monument’s verified facts'
-                : 'No Gemini key configured — questions fall back to the verified notes'
-            }
-          >
-            {bundle.live_answers ? 'Ask anything · Gemini' : 'Offline answers'}
-          </span>
+          </div>
         </div>
       </header>
 
@@ -522,6 +607,7 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
           currentPanoId={currentPanoId}
           activeHotspotId={activeHotspot?.id ?? null}
           muted={muted}
+          lang={accent.code}
           onToggleMute={toggleMute}
           onSelectHotspot={(hotspot) => {
             setActiveHotspot(hotspot);
@@ -533,7 +619,11 @@ export const MonumentExperience: React.FC<Props> = ({ monumentId = 1, onBack }) 
       )}
 
       {activeHotspot && mode === 'freeroam' && (
-        <HotspotCard hotspot={activeHotspot} onClose={() => setActiveHotspot(null)} />
+        <HotspotCard
+          hotspot={activeHotspot}
+          lang={accent.code}
+          onClose={() => setActiveHotspot(null)}
+        />
       )}
 
       {/* --------------------------------------------------- Mode title card */}

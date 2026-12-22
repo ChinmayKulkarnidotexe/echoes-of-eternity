@@ -7,14 +7,13 @@ import {
   ZoomOut,
   RotateCcw,
   Eye,
-  BookOpen, Globe,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
   Layers,
 } from 'lucide-react';
 import { PaintingAskBar } from './PaintingAskBar';
-import { LanguageDropdownUpward } from '../LanguageDropdownUpward';
 import { DEFAULT_LANGUAGE, DEFAULT_ACCENT } from '../../data/languages';
 import { getMuseumHeaders } from '../../utils/i18nHeaders';
 
@@ -23,6 +22,10 @@ interface Props {
   painting?: Painting;
   initialIndex?: number;
   onClose: () => void;
+  currentFloor?: number;
+  totalFloors?: number;
+  onNextFloor?: () => void;
+  onPrevFloor?: () => void;
 }
 
 interface PaintingDetail {
@@ -205,12 +208,20 @@ function wrapText(
   return y;
 }
 
+// ── Cache for generated 3D stand textures ────────────────────
+const LABEL_TEXTURE_CACHE = new Map<string, THREE.CanvasTexture>();
+
 // ── Ultra High-DPI canvas texture for the 3D museum stand ────
 function buildLabelTexture(
   painting: Painting,
   langId: string = 'en',
   customFacts?: string[],
 ): THREE.CanvasTexture {
+  const cacheKey = `${painting.id}_${langId}_${customFacts ? customFacts.join('|') : ''}`;
+  if (LABEL_TEXTURE_CACHE.has(cacheKey)) {
+    return LABEL_TEXTURE_CACHE.get(cacheKey)!;
+  }
+
   const W = 1024;
   const H = 1480;
   const c = document.createElement('canvas');
@@ -322,6 +333,7 @@ function buildLabelTexture(
   const texture = new THREE.CanvasTexture(c);
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
+  LABEL_TEXTURE_CACHE.set(cacheKey, texture);
   return texture;
 }
 
@@ -465,6 +477,10 @@ export const PaintingViewer: React.FC<Props> = ({
   painting,
   initialIndex = 0,
   onClose,
+  currentFloor = 0,
+  totalFloors = 1,
+  onNextFloor,
+  onPrevFloor,
 }) => {
   const allPaintings = paintings.length > 0 ? paintings : painting ? [painting] : [];
   const [currentIndex, setCurrentIndex] = useState(
@@ -481,7 +497,6 @@ export const PaintingViewer: React.FC<Props> = ({
   // Language & Accent State
   const [language, setLanguage] = useState<LanguageOption>(DEFAULT_LANGUAGE);
   const [accent, setAccent] = useState<AccentOption>(DEFAULT_ACCENT);
-  const [isLangDropdownOpen, setIsLangDropdownOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [currentView, setCurrentView] = useState<'both' | 'painting' | 'stand'>('both');
@@ -510,6 +525,13 @@ export const PaintingViewer: React.FC<Props> = ({
   const downPos = useRef({ x: 0, y: 0 });
 
   const activePainting = allPaintings[currentIndex] || painting || null;
+
+  // Keep a mutable ref to the current language so floor-swap effect can read it without stale closures
+  const languageIdRef = useRef(language.id);
+  useEffect(() => { languageIdRef.current = language.id; }, [language.id]);
+
+  // Track first mount so the floor-swap effect skips on initial render
+  const isInitialFloorMount = useRef(true);
 
   // ── Update Camera Target Presets ────────────────────────────
   const applyViewMode = useCallback((stationIdx: number, view: 'both' | 'painting' | 'stand') => {
@@ -589,6 +611,56 @@ export const PaintingViewer: React.FC<Props> = ({
     mat.map = newTex;
     mat.needsUpdate = true;
   }, [activePainting, language.id]);
+
+  // ── Hot-swap painting textures when the floor (paintings prop) changes ──
+  // Skip on first mount (scene init already loaded the initial textures).
+  // Use the paintings IDs as a dep-key so the effect fires on any floor change.
+  const paintingIds = allPaintings.map((p) => p.id).join(',');
+  useEffect(() => {
+    if (isInitialFloorMount.current) {
+      isInitialFloorMount.current = false;
+      return;
+    }
+    if (!rendererRef.current) return;
+    const renderer = rendererRef.current;
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    const langId = languageIdRef.current;
+
+    allPaintings.forEach((p, idx) => {
+      const canvasMesh = canvasMeshesRef.current[idx];
+      if (canvasMesh) {
+        loader.load(p.image_path, (tex) => {
+          tex.generateMipmaps = true;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+          const mat = canvasMesh.material as THREE.MeshStandardMaterial;
+          mat.map = tex;
+          mat.needsUpdate = true;
+        });
+      }
+
+      // Update museum plaque label for this station
+      const standGroup = standGroupsRef.current[idx];
+      if (standGroup) {
+        standGroup.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if (mesh.isMesh) {
+            const mat = mesh.material as THREE.MeshBasicMaterial;
+            if (mat && mat.type === 'MeshBasicMaterial' && mat.map) {
+              mat.map = buildLabelTexture(p, langId);
+              mat.needsUpdate = true;
+            }
+          }
+        });
+      }
+    });
+
+    // Reset navigation to first station on floor change
+    setCurrentIndex(0);
+    setCurrentView('both');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paintingIds]);
 
   // ── Initialize Scene Once (Mounts 1 Time) ───────────────────
   useEffect(() => {
@@ -1107,6 +1179,11 @@ export const PaintingViewer: React.FC<Props> = ({
             <span className="text-[10px] uppercase font-mono px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
               Bay {currentIndex + 1} of {allPaintings.length}
             </span>
+            {totalFloors > 1 && (
+              <span className="text-[10px] uppercase font-mono px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                Floor {currentFloor + 1} / {totalFloors}
+              </span>
+            )}
             <h2 className="font-display text-amber-100" style={{ fontSize: '1.45rem', fontWeight: 400 }}>
               {activePainting?.title || 'Masterpiece'}
             </h2>
@@ -1116,35 +1193,8 @@ export const PaintingViewer: React.FC<Props> = ({
           </p>
         </div>
 
-        {/* View Mode Switcher (Room View / Artwork Focus / Stand Details) & Language Selector */}
+        {/* View Mode Switcher (Room View / Artwork Focus / Stand Details) */}
         <div className="flex items-center gap-3">
-          {/* Language Selector Button */}
-          <button
-            id="top-language-btn"
-            onClick={() => setIsLangDropdownOpen((p) => !p)}
-            className="pointer-events-auto flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-medium text-amber-200 hover:text-amber-100 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 transition-all backdrop-blur-md shadow-sm"
-            title="Change Language & Regional Accent"
-          >
-            <Globe className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-sm">{accent.flag}</span>
-            <span className="font-serif">{language.nativeName}</span>
-            <span className="text-[10px] text-amber-400/80 font-mono">({accent.name})</span>
-          </button>
-
-          {/* The picker itself. The button above only ever toggled a flag; the
-              panel that acts on it has to be mounted for the choice to stick. */}
-          <LanguageDropdownUpward
-            isOpen={isLangDropdownOpen}
-            onClose={() => setIsLangDropdownOpen(false)}
-            currentLanguage={language}
-            currentAccent={accent}
-            onSelect={(nextLanguage, nextAccent) => {
-              setLanguage(nextLanguage);
-              setAccent(nextAccent);
-              setIsLangDropdownOpen(false);
-            }}
-          />
-
           {/* Perspective switcher */}
           <div
             className="pointer-events-auto flex items-center gap-1 p-1 rounded-full"
@@ -1301,58 +1351,79 @@ export const PaintingViewer: React.FC<Props> = ({
         </div>
       )}
 
-      {/* AI Curator Ask Bar */}
+      {/* AI Curator Ask Bar — sits above the 52px bottom strip */}
       {!loading && activePainting && (
-        <PaintingAskBar painting={activePainting} language={language} accent={accent} />
+        <PaintingAskBar
+          painting={activePainting}
+          language={language}
+          accent={accent}
+          onLanguageChange={(l, a) => { setLanguage(l); setAccent(a); }}
+          floorPanelVisible={totalFloors > 1}
+        />
       )}
 
-      {/* Bottom Masterpiece Quick-Jump Strip */}
-      {allPaintings.length > 1 && !loading && (
+      {/* ── Unified Bottom Bar ─────────────────────────────────── */}
+      {!loading && (
         <div
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-4 py-1.5 rounded-full shadow-2xl"
+          className="absolute bottom-0 left-0 right-0 z-20 flex items-center justify-between px-4"
           style={{
-            background: 'rgba(10,8,6,0.88)',
-            border: '1px solid rgba(212,175,55,0.25)',
+            height: '52px',
+            background: 'rgba(6,4,8,0.93)',
+            borderTop: '1px solid rgba(212,175,55,0.1)',
             backdropFilter: 'blur(20px)',
           }}
         >
-          <span className="text-[10px] text-stone-400 font-mono tracking-wider uppercase mr-1">
-            Masterpieces:
-          </span>
-          {allPaintings.map((p, idx) => (
-            <button
-              key={p.id || idx}
-              onClick={() => {
-                setCurrentIndex(idx);
-                setCurrentView('both');
-              }}
-              className={`flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium transition-all ${
-                idx === currentIndex
-                  ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50 shadow-[0_0_12px_rgba(212,175,55,0.35)]'
-                  : 'text-stone-400 hover:text-stone-200 hover:bg-white/5 border border-transparent'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  idx === currentIndex ? 'bg-amber-400' : 'bg-stone-600'
-                }`}
-              />
-              <span className="truncate max-w-[130px]">{p.title}</span>
-            </button>
-          ))}
+          {/* Left: Floor navigation */}
+          {totalFloors > 1 ? (
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-col leading-none">
+                <span className="text-[8px] font-mono uppercase tracking-widest text-violet-400/70">Exhibition Floor</span>
+                <div className="flex items-center gap-1 mt-0.5">
+                  {Array.from({ length: totalFloors }).map((_, fi) => (
+                    <span key={fi} className={`inline-block rounded-full transition-all duration-300 ${fi === currentFloor ? 'w-4 h-1.5 bg-violet-400' : 'w-1.5 h-1.5 bg-stone-600'}`} />
+                  ))}
+                </div>
+              </div>
+              <span className="text-white text-sm font-semibold">{currentFloor + 1} <span className="text-stone-500 text-xs font-light">/ {totalFloors}</span></span>
+              <button id="prev-floor-btn" onClick={onPrevFloor} disabled={currentFloor <= 0}
+                className="flex items-center gap-0.5 px-2 py-1 rounded-lg text-xs transition-all disabled:opacity-30"
+                style={{ background: 'rgba(139,92,246,0.15)', border: '1px solid rgba(139,92,246,0.25)' }}>
+                <ChevronLeft className="w-3 h-3 text-violet-300" /><span className="text-violet-300 text-[11px]">Prev</span>
+              </button>
+              <button id="next-floor-btn" onClick={onNextFloor} disabled={currentFloor >= totalFloors - 1}
+                className="flex items-center gap-0.5 px-2 py-1 rounded-lg text-xs transition-all disabled:opacity-30"
+                style={{ background: 'rgba(139,92,246,0.15)', border: '1px solid rgba(139,92,246,0.25)' }}>
+                <span className="text-violet-300 text-[11px]">Next</span><ChevronRight className="w-3 h-3 text-violet-300" />
+              </button>
+            </div>
+          ) : <div />}
+
+          {/* Center: Masterpiece quick-jump tabs */}
+          {allPaintings.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto flex-1 justify-center mx-4 scrollbar-none">
+              <span className="text-[9px] text-stone-500 font-mono tracking-wider uppercase shrink-0 mr-1">Masterpieces:</span>
+              {allPaintings.map((p, idx) => (
+                <button key={p.id || idx}
+                  onClick={() => { setCurrentIndex(idx); setCurrentView('both'); }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-all shrink-0 ${
+                    idx === currentIndex
+                      ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50'
+                      : 'text-stone-400 hover:text-stone-200 hover:bg-white/5 border border-transparent'
+                  }`}>
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${idx === currentIndex ? 'bg-amber-400' : 'bg-stone-600'}`} />
+                  <span className="truncate max-w-[100px]">{p.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Right: Hint text */}
+          <div className="hidden md:flex items-center gap-2 text-[10px] text-stone-600 font-light shrink-0">
+            <span>Drag to orbit</span><span>·</span><span>Scroll to zoom</span>
+          </div>
         </div>
       )}
 
-      {/* Subtle Interaction Guide at Bottom-Right */}
-      {!loading && (
-        <div className="absolute bottom-4 right-7 z-20 pointer-events-none hidden md:flex items-center gap-3 text-[11px] text-stone-500 font-light">
-          <span>Drag mouse to orbit 360°</span>
-          <span>·</span>
-          <span>Wheel to zoom</span>
-          <span>·</span>
-          <span>Click canvas or stand to focus</span>
-        </div>
-      )}
 
       {/* ── Sketchfab Original Model Modal ────────────────────── */}
       {showSketchfabModal && (

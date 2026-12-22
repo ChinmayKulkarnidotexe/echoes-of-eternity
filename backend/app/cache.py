@@ -103,6 +103,24 @@ def delete(namespace: str, key: str) -> bool:
             return False
 
 
+def delete_prefix(namespace: str, prefix: str) -> int:
+    """Remove all cache entries in *namespace* whose filename starts with *prefix*."""
+    ns = _SAFE.sub("_", namespace) or "default"
+    folder = _cache_root() / ns
+    if not folder.exists():
+        return 0
+    safe_prefix = _SAFE.sub("_", prefix)
+    removed = 0
+    with _LOCK:
+        for path in folder.glob(f"{safe_prefix}*.json"):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError as exc:
+                logger.warning("Could not delete cache entry %s: %s", path.name, exc)
+    return removed
+
+
 def get_or_set(
     namespace: str,
     key: str,

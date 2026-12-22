@@ -23,7 +23,11 @@ router = APIRouter()
 
 
 @router.get("/experience/{monument_id}")
-def get_experience(monument_id: int, db: Session = Depends(get_db)):
+def get_experience(
+    monument_id: int,
+    lang: str = Query("en", description="BCP-47 locale for monument narration"),
+    db: Session = Depends(get_db),
+):
     """Return the full aerial + guided-tour + free-roam bundle for a monument."""
     if monument_id != MONUMENT_ID:
         raise HTTPException(
@@ -33,7 +37,7 @@ def get_experience(monument_id: int, db: Session = Depends(get_db)):
                 "Add a route to app/tour_data.py to enable another monument."
             ),
         )
-    return build_experience(db, monument_id)
+    return build_experience(db, monument_id, lang=lang)
 
 
 @router.post("/experience/{monument_id}/refresh")

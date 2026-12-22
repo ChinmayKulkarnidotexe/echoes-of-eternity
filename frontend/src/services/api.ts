@@ -10,7 +10,7 @@ import type {
 import { FALLBACK_EXPERIENCE } from './fallbackExperience';
 import { readCache, writeCache } from '../lib/clientCache';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
 
 // ---------------------------------------------------------------------------
 // Fallback data — lets the frontend run even when the backend is offline
@@ -197,14 +197,24 @@ export async function fetchPaintings(): Promise<Painting[]> {
   }
 }
 
+const PAINTING_INFO_CACHE = new Map<string, NarrationResponse>();
+const ASK_QUESTION_CACHE = new Map<string, AskResponse>();
+
 export async function fetchPaintingInfo(
   paintingId: number,
   lang: string = "en",
 ): Promise<NarrationResponse> {
+  const cacheKey = `${paintingId}_${lang}`;
+  if (PAINTING_INFO_CACHE.has(cacheKey)) {
+    return PAINTING_INFO_CACHE.get(cacheKey)!;
+  }
+
   try {
     const res = await fetch(`${API_BASE_URL}/painting-info/${paintingId}?lang=${encodeURIComponent(lang)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const data = await res.json();
+    PAINTING_INFO_CACHE.set(cacheKey, data);
+    return data;
   } catch (err) {
     console.warn("Backend unavailable — using fallback painting info:", err);
     const painting =
@@ -226,6 +236,11 @@ export async function askQuestion(
   question: string,
   targetLang: string = "en",
 ): Promise<AskResponse> {
+  const cacheKey = `${contextType}_${contextId}_${question.trim().toLowerCase()}_${targetLang}`;
+  if (ASK_QUESTION_CACHE.has(cacheKey)) {
+    return ASK_QUESTION_CACHE.get(cacheKey)!;
+  }
+
   try {
     const res = await fetch(`${API_BASE_URL}/ask`, {
       method: "POST",
@@ -238,7 +253,9 @@ export async function askQuestion(
       }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const data = await res.json();
+    ASK_QUESTION_CACHE.set(cacheKey, data);
+    return data;
   } catch (err) {
     console.warn("Backend unavailable — using fallback answer:", err);
     return {
@@ -279,11 +296,16 @@ const EXPERIENCE_CACHE_MS = 12 * 60 * 60 * 1000;
  */
 export async function fetchExperience(
   monumentId: number = 1,
+  lang: string = 'en',
 ): Promise<{ bundle: ExperienceBundle; online: boolean }> {
-  const cacheKey = `experience:${monumentId}`;
+  const normalizedLang = (lang || 'en').trim();
+  const cacheKey = `experience:${monumentId}:${normalizedLang}`;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/experience/${monumentId}`);
+    const query = normalizedLang.toLowerCase().startsWith('en')
+      ? ''
+      : `?lang=${encodeURIComponent(normalizedLang)}`;
+    const res = await fetch(`${API_BASE_URL}/experience/${monumentId}${query}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const bundle = (await res.json()) as ExperienceBundle;
     writeCache(cacheKey, bundle);
@@ -300,8 +322,14 @@ export async function fetchExperience(
 }
 
 /** The most recent bundle this browser holds, if any — used to render instantly. */
-export function peekCachedExperience(monumentId: number = 1): ExperienceBundle | null {
-  return readCache<ExperienceBundle>(`experience:${monumentId}`, EXPERIENCE_CACHE_MS);
+export function peekCachedExperience(
+  monumentId: number = 1,
+  lang: string = 'en',
+): ExperienceBundle | null {
+  return readCache<ExperienceBundle>(
+    `experience:${monumentId}:${(lang || 'en').trim()}`,
+    EXPERIENCE_CACHE_MS,
+  );
 }
 
 /** Read the cached 3D Tiles session state. Never triggers a billable request. */

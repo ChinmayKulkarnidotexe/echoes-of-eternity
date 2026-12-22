@@ -40,7 +40,10 @@ const ERROR_MESSAGES: Record<string, string> = {
  * watchdog for the case where nothing at all comes back, and a visible message
  * on every failure path.
  */
-export function useVoiceInput(onTranscript: (text: string) => void): VoiceInput {
+export function useVoiceInput(
+  onTranscript: (text: string) => void,
+  lang: string = 'en-US',
+): VoiceInput {
   const [state, setState] = useState<VoiceState>('idle');
   const [message, setMessage] = useState<string | null>(null);
 
@@ -48,7 +51,11 @@ export function useVoiceInput(onTranscript: (text: string) => void): VoiceInput 
   const timeoutRef = useRef<number | null>(null);
   const gotResultRef = useRef(false);
   const transcriptRef = useRef(onTranscript);
-  transcriptRef.current = onTranscript;
+  const langRef = useRef(lang);
+  useEffect(() => {
+    transcriptRef.current = onTranscript;
+    langRef.current = lang;
+  }, [onTranscript, lang]);
 
   const clearWatchdog = useCallback(() => {
     if (timeoutRef.current !== null) {
@@ -100,7 +107,7 @@ export function useVoiceInput(onTranscript: (text: string) => void): VoiceInput 
     const recognition = new SpeechRecognition();
     recognition.continuous = false;
     recognition.interimResults = false;
-    recognition.lang = 'en-US';
+    recognition.lang = langRef.current || 'en-US';
     recognition.maxAlternatives = 1;
 
     recognition.onaudiostart = () => setState('listening');

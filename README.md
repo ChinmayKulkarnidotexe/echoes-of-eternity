@@ -18,19 +18,24 @@
 
 ## Voice: language & accent
 
-The gallery carries a language picker (`LanguageDropdownUpward`, backed by
-`src/data/languages.ts`) offering a language and a regional accent — the accent
-is a BCP 47 locale such as `en-GB` or `es-MX`, not just a flag.
+Both the **Grand Gallery** (`PaintingAskBar`) and the **Monument Experience**
+(`MonumentExperience`) carry a language picker backed by `src/data/languages.ts`,
+offering a language and regional accent (a BCP 47 locale such as `en-GB` or
+`es-MX`, not just a flag). All speech synthesis goes through `src/services/speech.ts`
+(with offset-based pause/resume and Chrome keepalive) and all microphone capture
+goes through `src/hooks/useVoiceInput.ts` (with a 9-second watchdog and visible
+error feedback).
 
 That choice drives four things at once, and all four have to agree or the
 feature is only cosmetic:
 
 | What | How the locale is used |
 |---|---|
-| **Questions** | `askQuestion(..., language.id)` sends `target_lang`; the backend translates to English, grounds the answer in the English facts, and translates the answer back |
-| **Answers spoken** | `utterance.lang` is set to the accent code and a matching `SpeechSynthesisVoice` is selected, falling back to the base language when the exact locale has no voice installed |
-| **Microphone** | `recognition.lang` is set to the accent code, so the visitor is transcribed in their own language |
-| **The room itself** | The plinth plaque texture is rebuilt per language, and museum headings come from `getMuseumHeaders(langId)` |
+| **Narration** | `GET /experience/{id}?lang=` and `GET /painting-info/{id}?lang=` return translated narration (cached per language on disk for the monument bundle) |
+| **Questions** | `askQuestion(..., accent.code)` sends `target_lang`; the backend translates to English, grounds the answer in the English facts, and translates the answer back |
+| **Answers spoken** | `services/speech.ts` sets `utterance.lang` to the accent code and selects a matching `SpeechSynthesisVoice`, falling back to the base language when the exact locale has no voice installed |
+| **Microphone** | `useVoiceInput(..., accent.code)` sets `recognition.lang` to the accent code, so the visitor is transcribed in their own language |
+| **The room itself** | The gallery plinth plaque texture is rebuilt per language, and museum headings come from `getMuseumHeaders(langId)` |
 
 Translation happens in `backend/app/translation_service.py`; grounding stays in
 English throughout, so a question asked in Spanish is answered from exactly the
@@ -137,10 +142,10 @@ acm-mlh-hackathon/
 │       ├── services/
 │       │   ├── api.ts              # API client with offline fallbacks
 │       │   ├── fallbackExperience.ts  # Generated offline copy of /experience/1
-│       │   └── speech.ts           # Web Speech API (TTS & STT)
+│       │   └── speech.ts           # Shared Web Speech API (TTS) with locale & pause/resume
 │       ├── components/
 │       │   ├── Monument/
-│       │   │   ├── MonumentExperience.tsx  # Three-mode orchestrator
+│       │   │   ├── MonumentExperience.tsx  # Three-mode orchestrator + language picker
 │       │   │   ├── AerialOrbitView.tsx     # Mode 1 — Cesium + 3D Tiles orbit
 │       │   │   ├── StreetViewStage.tsx     # Modes 2 & 3 — one shared panorama
 │       │   │   ├── HotspotLayer.tsx        # World-positioned hotspots
@@ -150,16 +155,10 @@ acm-mlh-hackathon/
 │       │   │   └── ModeStepper.tsx         # Stage rail / navigation
 │       │   ├── Gallery/
 │       │   │   ├── PaintingViewer.tsx      # The 3D Grand Gallery hall
-│       │   │   ├── PaintingAskBar.tsx      # Curator Q&A, localised voice I/O
-│       │   │   ├── GalleryVoicePanel.tsx   # (unused — see Dead code below)
-│       │   │   └── GalleryGrid.tsx         # (unused)
-│       │   ├── LanguageDropdownUpward.tsx  # Language + accent picker
-│       │   ├── LanguageSelectorModal.tsx   # (unused — modal variant)
+│       │   │   └── PaintingAskBar.tsx      # Curator Q&A, localised voice I/O + picker
 │       │   ├── LandingPage.tsx
 │       │   ├── MonumentsPage.tsx
-│       │   ├── PaintingsPage.tsx
-│       │   ├── Navigation/Navbar.tsx       # (unused)
-│       │   └── AIGuide/GuidePanel.tsx      # (unused)
+│       │   └── PaintingsPage.tsx
 │       ├── App.tsx
 │       ├── main.tsx
 │       └── index.css
@@ -202,8 +201,8 @@ acm-mlh-hackathon/
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/experience/{id}` | GET | **The whole three-mode bundle in one call** — aerial, tour, free roam |
-| `/experience/{id}/refresh` | POST | Drop the cached bundle and rebuild from `tour_data.py` |
+| `/experience/{id}?lang=` | GET | **The whole three-mode bundle in one call** — aerial, tour, free roam (optionally translated and cached per locale) |
+| `/experience/{id}/refresh` | POST | Drop the cached English and translated bundles and rebuild from `tour_data.py` |
 | `/maps/3dtiles/root.json` | GET | Cached Photorealistic 3D Tiles root tileset (shared session) |
 | `/maps/tiles-session` | GET | Cached session status — never triggers a billable request |
 | `/maps/streetview/verify` | GET | Re-resolve every tour panorama (free, cached) |
@@ -365,20 +364,14 @@ the microphone.
 
 Honest notes on the current state, rather than a clean-looking omission:
 
-- **Dead components.** `GalleryVoicePanel`, `GalleryGrid`, `GuidePanel`,
-  `LanguageSelectorModal` and `Navbar` are no longer referenced by anything —
-  the 3D gallery superseded the grid-and-panel layout. They still compile.
-  `GalleryVoicePanel` is the only caller of `fetchPaintingInfo`, so that API
-  helper is currently unused too. Delete them, or wire one back in; leaving them
-  is the one thing that will mislead a reader.
-- **Three speech implementations.** `services/speech.ts` (monuments, with the
-  pause/resume and keepalive work) and the inline implementations inside
-  `PaintingAskBar` and `GalleryVoicePanel`. They behave differently under pause.
-  Consolidating onto `speech.ts` with a locale argument would give the monument
-  side language support too, which it does not currently have.
-- **Monument narration is English only.** The language picker lives in the
-  gallery; the monument tour always speaks English.
-- **`google.generativeai` is deprecated.** It works, but Google has ended
-  support in favour of `google.genai`. Worth migrating after the hackathon.
-- **Voice input's happy path is unverified.** The failure handling was tested;
-  actual transcription needs a real microphone and a granted permission prompt.
+- **`google-genai` install needed in existing venvs.** The backend code and
+  `requirements.txt` are migrated from `google-generativeai` to `google-genai`.
+  If your virtual environment was created before this migration, run
+  `pip install -r requirements.txt` inside `backend/`.
+- **Voice input's happy path is unverified.** Both the monument HUD/hotspots
+  and `PaintingAskBar` now share `useVoiceInput`, and its failure handling is
+  tested; actual transcription still needs a real microphone and a granted
+  permission prompt in Chrome or Edge.
+- **Pre-existing React lint warnings.** `npm run lint` reports 0 errors and 9
+  non-blocking warnings (mostly inside `PaintingViewer.tsx`, `NarrationBar.tsx`,
+  and `MonumentExperience.tsx`).

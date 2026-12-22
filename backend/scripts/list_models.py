@@ -16,12 +16,13 @@ def main() -> int:
         print("GEMINI_API_KEY is not set.")
         return 1
 
-    import google.generativeai as genai
+    from google import genai
 
-    genai.configure(api_key=settings.GEMINI_API_KEY)
+    client = genai.Client(api_key=settings.GEMINI_API_KEY)
     usable = []
-    for model in genai.list_models():
-        if "generateContent" in getattr(model, "supported_generation_methods", []):
+    for model in client.models.list():
+        actions = getattr(model, "supported_actions", None) or []
+        if not actions or "generateContent" in actions:
             usable.append(model.name)
     for name in sorted(usable):
         print(name)

@@ -10,6 +10,7 @@ there is nothing to regenerate).
 
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any, Optional
 
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 from app import cache, maps_service
 from app.config import settings
 from app.models import Monument
+from app.translation_service import translate_text
 from app.tour_data import (
     AERIAL,
     FREE_ROAM_POIS,
@@ -158,46 +160,106 @@ def _build_free_roam() -> dict:
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
-def build_experience(db: Session, monument_id: int = MONUMENT_ID) -> dict[str, Any]:
+def _normalize_lang(lang: str) -> str:
+    clean = (lang or "en").strip().replace("_", "-")
+    if not clean:
+        return "en"
+    lower = clean.lower()
+    if lower in ("zh-cn", "zh-hans", "zh"):
+        return "zh-CN"
+    if lower in ("zh-tw", "zh-hant", "zh-hk"):
+        return "zh-TW"
+    return lower.split("-")[0]
+
+
+def _translate_bundle(bundle: dict[str, Any], target_lang: str) -> dict[str, Any]:
+    """Return a copy of the English experience bundle translated into *target_lang*."""
+    localized = copy.deepcopy(bundle)
+    tr = lambda text: translate_text(text, target_lang=target_lang, source_lang="en") if text else text
+
+    localized["lang"] = target_lang
+    localized["monument"]["name"] = tr(localized["monument"]["name"])
+    localized["monument"]["description"] = tr(localized["monument"]["description"])
+
+    for beat in localized["aerial"]["beats"]:
+        beat["title"] = tr(beat["title"])
+        beat["narration"] = tr(beat["narration"])
+
+    for wp in localized["tour"]["waypoints"]:
+        wp["title"] = tr(wp["title"])
+        wp["subtitle"] = tr(wp["subtitle"])
+        wp["narration"] = tr(wp["narration"])
+
+    for poi in localized["free_roam"]["pois"]:
+        poi["name"] = tr(poi["name"])
+        poi["label"] = tr(poi["label"])
+        poi["summary"] = tr(poi["summary"])
+        poi["facts"] = tr(poi["facts"])
+
+    for pano in localized["free_roam"]["panos"]:
+        pano["label"] = tr(pano["label"])
+
+    return localized
+
+
+def build_experience(
+    db: Session, monument_id: int = MONUMENT_ID, lang: str = "en"
+) -> dict[str, Any]:
     """Return the full three-mode experience bundle, cached on disk after the first build."""
-    cache_key = f"monument-{monument_id}-v{BUNDLE_VERSION}"
-    cached = cache.read("experience", cache_key)
-    if cached is not None:
-        return {**cached, "from_cache": True}
+    target_lang = _normalize_lang(lang)
+    base_key = f"monument-{monument_id}-v{BUNDLE_VERSION}"
+    base_bundle = cache.read("experience", base_key)
+    base_from_cache = base_bundle is not None
 
-    monument = db.query(Monument).filter(Monument.id == monument_id).first()
+    if base_bundle is None:
+        monument = db.query(Monument).filter(Monument.id == monument_id).first()
 
-    bundle = {
-        "version": BUNDLE_VERSION,
-        "monument": {
-            "id": monument_id,
-            "name": monument.name if monument else "Statue of Liberty",
-            "location": MONUMENT_LOCATION,
-            "era": MONUMENT_ERA,
-            "description": (
-                monument.description
-                if monument and monument.description
-                else "A colossal neoclassical sculpture on Liberty Island in New York Harbour."
+        base_bundle = {
+            "version": BUNDLE_VERSION,
+            "lang": "en",
+            "monument": {
+                "id": monument_id,
+                "name": monument.name if monument else "Statue of Liberty",
+                "location": MONUMENT_LOCATION,
+                "era": MONUMENT_ERA,
+                "description": (
+                    monument.description
+                    if monument and monument.description
+                    else "A colossal neoclassical sculpture on Liberty Island in New York Harbour."
+                ),
+                "center": STATUE_CENTER,
+            },
+            "aerial": _build_aerial(),
+            "tour": _build_tour(),
+            "free_roam": _build_free_roam(),
+            # Two separate facts, because they are genuinely separate: the tour
+            # script is hand-written unless polishing is switched on, while the
+            # visitor's questions are answered live whenever a key is configured.
+            "narration_source": (
+                "gemini" if (settings.GEMINI_API_KEY and settings.GEMINI_POLISH_NARRATION)
+                else "authored"
             ),
-            "center": STATUE_CENTER,
-        },
-        "aerial": _build_aerial(),
-        "tour": _build_tour(),
-        "free_roam": _build_free_roam(),
-        # Two separate facts, because they are genuinely separate: the tour
-        # script is hand-written unless polishing is switched on, while the
-        # visitor's questions are answered live whenever a key is configured.
-        "narration_source": (
-            "gemini" if (settings.GEMINI_API_KEY and settings.GEMINI_POLISH_NARRATION)
-            else "authored"
-        ),
-        "live_answers": bool(settings.GEMINI_API_KEY),
-    }
+            "live_answers": bool(settings.GEMINI_API_KEY),
+        }
 
-    cache.write("experience", cache_key, bundle)
-    return {**bundle, "from_cache": False}
+        cache.write("experience", base_key, base_bundle)
+
+    if target_lang == "en":
+        return {**base_bundle, "from_cache": base_from_cache}
+
+    lang_key = f"{base_key}-{target_lang}"
+    cached_lang = cache.read("experience", lang_key)
+    if cached_lang is not None:
+        return {**cached_lang, "from_cache": True}
+
+    localized = _translate_bundle(base_bundle, target_lang)
+    cache.write("experience", lang_key, localized)
+    return {**localized, "from_cache": False}
 
 
 def invalidate_experience(monument_id: int = MONUMENT_ID) -> bool:
-    """Drop the cached bundle so the next request rebuilds it from tour_data."""
-    return cache.delete("experience", f"monument-{monument_id}-v{BUNDLE_VERSION}")
+    """Drop the cached English and translated bundles so the next request rebuilds them."""
+    base_key = f"monument-{monument_id}-v{BUNDLE_VERSION}"
+    removed_base = cache.delete("experience", base_key)
+    removed_langs = cache.delete_prefix("experience", f"{base_key}-")
+    return removed_base or removed_langs > 0

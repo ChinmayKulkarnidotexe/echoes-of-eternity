@@ -8,6 +8,7 @@ import { hotspotIcon } from './icons';
 
 interface Props {
   hotspot: Hotspot;
+  lang?: string;
   onClose: () => void;
 }
 
@@ -18,7 +19,7 @@ interface Props {
  * feature they clicked — the answer is grounded server-side in that hotspot's
  * facts via `/ask` with `context_type: "hotspot"`.
  */
-export const HotspotCard: React.FC<Props> = ({ hotspot, onClose }) => {
+export const HotspotCard: React.FC<Props> = ({ hotspot, lang = 'en-US', onClose }) => {
   const Icon = hotspotIcon(hotspot.icon);
   const [speaking, setSpeaking] = useState(false);
   const [question, setQuestion] = useState('');
@@ -29,18 +30,22 @@ export const HotspotCard: React.FC<Props> = ({ hotspot, onClose }) => {
   useEffect(() => {
     setAnswer(null);
     setQuestion('');
-    const handle = speak(`${hotspot.name}. ${hotspot.summary}`);
+    const handle = speak(`${hotspot.name}. ${hotspot.summary}`, { lang });
     setSpeaking(true);
     handle.done.then(() => setSpeaking(false));
     return () => {
       handle.cancel();
       setSpeaking(false);
     };
-  }, [hotspot.id, hotspot.name, hotspot.summary]);
+  }, [hotspot.id, hotspot.name, hotspot.summary, lang]);
 
   const askingRef = useRef(false);
   const hotspotIdRef = useRef(hotspot.id);
-  hotspotIdRef.current = hotspot.id;
+  const langRef = useRef(lang);
+  useEffect(() => {
+    hotspotIdRef.current = hotspot.id;
+    langRef.current = lang;
+  }, [hotspot.id, lang]);
 
   const sendQuestion = useCallback(async (text: string) => {
     const asked = text.trim();
@@ -49,9 +54,9 @@ export const HotspotCard: React.FC<Props> = ({ hotspot, onClose }) => {
     setAsking(true);
     setAnswer(null);
     try {
-      const response = await askQuestion('hotspot', hotspotIdRef.current, asked);
+      const response = await askQuestion('hotspot', hotspotIdRef.current, asked, langRef.current);
       setAnswer(response.answer);
-      const handle = speak(response.answer);
+      const handle = speak(response.answer, { lang: langRef.current });
       setSpeaking(true);
       handle.done.then(() => setSpeaking(false));
     } finally {
@@ -68,6 +73,7 @@ export const HotspotCard: React.FC<Props> = ({ hotspot, onClose }) => {
       },
       [sendQuestion],
     ),
+    lang,
   );
 
   const toggleAudio = () => {
@@ -76,7 +82,7 @@ export const HotspotCard: React.FC<Props> = ({ hotspot, onClose }) => {
       setSpeaking(false);
       return;
     }
-    const handle = speak(answer ?? `${hotspot.name}. ${hotspot.facts}`);
+    const handle = speak(answer ?? `${hotspot.name}. ${hotspot.facts}`, { lang });
     setSpeaking(true);
     handle.done.then(() => setSpeaking(false));
   };

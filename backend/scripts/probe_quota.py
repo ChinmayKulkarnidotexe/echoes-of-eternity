@@ -30,14 +30,16 @@ def main() -> int:
         print("GEMINI_API_KEY is not set.")
         return 1
 
-    import google.generativeai as genai
+    from google import genai
 
-    genai.configure(api_key=settings.GEMINI_API_KEY)
+    client = genai.Client(api_key=settings.GEMINI_API_KEY)
 
     for name in CANDIDATES:
         try:
-            model = genai.GenerativeModel(model_name=name)
-            response = model.generate_content("Reply with the single word: ready")
+            response = client.models.generate_content(
+                model=name,
+                contents="Reply with the single word: ready",
+            )
             print(f"[OK]   {name:<28} -> {(response.text or '').strip()[:30]}")
         except Exception as exc:
             text = str(exc)

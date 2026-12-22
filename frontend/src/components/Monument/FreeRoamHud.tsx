@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Loader2,
   MapPin,
@@ -23,6 +23,7 @@ interface Props {
   currentPanoId: string | null;
   activeHotspotId: string | null;
   muted: boolean;
+  lang?: string;
   onToggleMute: () => void;
   onSelectHotspot: (hotspot: Hotspot) => void;
   onJumpToPano: (panoId: string, heading: number) => void;
@@ -43,6 +44,7 @@ export const FreeRoamHud: React.FC<Props> = ({
   currentPanoId,
   activeHotspotId,
   muted,
+  lang = 'en-US',
   onToggleMute,
   onSelectHotspot,
   onJumpToPano,
@@ -54,7 +56,11 @@ export const FreeRoamHud: React.FC<Props> = ({
 
   const askingRef = useRef(false);
   const mutedRef = useRef(muted);
-  mutedRef.current = muted;
+  const langRef = useRef(lang);
+  useEffect(() => {
+    mutedRef.current = muted;
+    langRef.current = lang;
+  }, [muted, lang]);
 
   const send = useCallback(async (text: string) => {
     const asked = text.trim();
@@ -63,9 +69,9 @@ export const FreeRoamHud: React.FC<Props> = ({
     setAsking(true);
     setAnswer(null);
     try {
-      const response = await askQuestion('monument', 1, asked);
+      const response = await askQuestion('monument', 1, asked, langRef.current);
       setAnswer(response.answer);
-      if (!mutedRef.current) speak(response.answer);
+      if (!mutedRef.current) speak(response.answer, { lang: langRef.current });
       setQuestion('');
     } finally {
       askingRef.current = false;
@@ -81,6 +87,7 @@ export const FreeRoamHud: React.FC<Props> = ({
       },
       [send],
     ),
+    lang,
   );
 
   return (

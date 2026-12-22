@@ -12,6 +12,8 @@ interface Options {
   muted: boolean;
   /** Quiet beat between the voice stopping and the next leg starting. */
   holdMs?: number;
+  /** BCP-47 locale tag for speech synthesis. */
+  lang?: string;
   onComplete: () => void;
 }
 
@@ -54,6 +56,7 @@ export function useNarration({
   paused,
   muted,
   holdMs = DEFAULT_HOLD_MS,
+  lang = 'en-US',
   onComplete,
 }: Options): Narration {
   const [progress, setProgress] = useState(0);
@@ -123,6 +126,7 @@ export function useNarration({
 
     if (useVoice) {
       const handle = speak(text, {
+        lang,
         onBoundary: (charIndex) => {
           boundaryFraction = Math.min(1, charIndex / Math.max(1, text.length));
         },
@@ -188,7 +192,7 @@ export function useNarration({
     // `paused` is handled through a ref and its own effect so pausing never
     // restarts the line from the beginning.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [legKey, active, muted, text, dwellMs, holdMs]);
+  }, [legKey, active, muted, text, dwellMs, holdMs, lang]);
 
   // Hold and release the voice through the handle rather than the global
   // speechSynthesis pause/resume, which Chrome does not honour for the remote

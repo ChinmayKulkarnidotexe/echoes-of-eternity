@@ -1,4 +1,4 @@
-// Web Speech API wrapper for the AI guide's voice (TTS) and the visitor's mic (STT).
+// Web Speech API wrapper for the AI guide's voice (TTS).
 
 export interface SpeakHandle {
   /** Resolves when the utterance finishes or is cancelled. Pausing does not settle it. */
@@ -13,35 +13,51 @@ export function isSpeechSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
+const ENGLISH_VOICE_PREFERENCES = [
+  /Google UK English Female/i,
+  /Microsoft (Aria|Jenny|Libby|Sonia|Emma)/i,
+  /Natural/i,
+  /Google US English/i,
+  /Samantha/i,
+  /Daniel/i,
+];
+
 /**
- * Pick the most natural-sounding English voice available.
+ * Pick the best available voice for the requested BCP-47 locale.
  *
  * Voice lists populate asynchronously in Chrome, so this is re-read on every
  * call rather than cached — the first utterance of a session often runs before
  * `getVoices()` has anything in it.
  */
-function pickVoice(): SpeechSynthesisVoice | null {
+function pickVoice(locale: string = 'en-US'): SpeechSynthesisVoice | null {
   if (!isSpeechSupported()) return null;
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  const english = voices.filter((v) => v.lang.startsWith('en'));
-  const pool = english.length ? english : voices;
+  const norm = locale.replace('_', '-').toLowerCase();
+  const prefix = norm.split('-')[0];
+  const normalizeLang = (v: SpeechSynthesisVoice) => v.lang.replace('_', '-').toLowerCase();
 
-  // Ordered by how much they sound like a person reading aloud.
-  const preferred = [
-    /Google UK English Female/i,
-    /Microsoft (Aria|Jenny|Libby|Sonia|Emma)/i,
-    /Natural/i,
-    /Google US English/i,
-    /Samantha/i,
-    /Daniel/i,
-  ];
-  for (const pattern of preferred) {
-    const match = pool.find((v) => pattern.test(v.name));
-    if (match) return match;
+  if (prefix === 'en') {
+    const exact = voices.filter((v) => normalizeLang(v) === norm);
+    const english = voices.filter((v) => normalizeLang(v).startsWith('en'));
+    const pool = exact.length ? exact : english.length ? english : voices;
+
+    // Ordered by how much they sound like a person reading aloud.
+    for (const pattern of ENGLISH_VOICE_PREFERENCES) {
+      const match = pool.find((v) => pattern.test(v.name));
+      if (match) return match;
+    }
+    return pool[0] ?? null;
   }
-  return pool[0] ?? null;
+
+  return (
+    voices.find((v) => normalizeLang(v) === norm && v.localService) ??
+    voices.find((v) => normalizeLang(v) === norm) ??
+    voices.find((v) => normalizeLang(v).startsWith(prefix) && v.localService) ??
+    voices.find((v) => normalizeLang(v).startsWith(prefix)) ??
+    null
+  );
 }
 
 /** Nudge Chrome into populating its voice list as early as possible. */
@@ -50,7 +66,9 @@ export function primeVoices(): void {
   window.speechSynthesis.getVoices();
 }
 
-interface SpeakOptions {
+export interface SpeakOptions {
+  /** BCP-47 locale tag (e.g. 'en-US', 'es-ES', 'fr-FR', 'hi-IN'). */
+  lang?: string;
   rate?: number;
   pitch?: number;
   volume?: number;
@@ -84,10 +102,24 @@ export function speak(text: string, options: SpeakOptions = {}): SpeakHandle {
     };
   }
 
+  const targetLang = options.lang || 'en-US';
   let settled = false;
   let paused = false;
   let charOffset = 0;
   let keepAlive = 0;
+  let voicesWaitTimer: number | null = null;
+  let pendingVoicesHandler: (() => void) | null = null;
+
+  const cleanupVoicesWait = () => {
+    if (voicesWaitTimer !== null) {
+      window.clearTimeout(voicesWaitTimer);
+      voicesWaitTimer = null;
+    }
+    if (pendingVoicesHandler) {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', pendingVoicesHandler);
+      pendingVoicesHandler = null;
+    }
+  };
 
   let resolveDone: () => void = () => {};
   const done = new Promise<void>((resolve) => {
@@ -95,11 +127,13 @@ export function speak(text: string, options: SpeakOptions = {}): SpeakHandle {
       if (settled) return;
       settled = true;
       window.clearInterval(keepAlive);
+      cleanupVoicesWait();
       resolve();
     };
   });
 
-  const speakFrom = (offset: number) => {
+  const emitUtterance = (offset: number) => {
+    if (settled || paused) return;
     const remaining = text.slice(offset);
     if (!remaining.trim()) {
       resolveDone();
@@ -110,8 +144,9 @@ export function speak(text: string, options: SpeakOptions = {}): SpeakHandle {
     utterance.rate = options.rate ?? 1.02;
     utterance.pitch = options.pitch ?? 1.0;
     utterance.volume = options.volume ?? 1.0;
+    utterance.lang = targetLang;
 
-    const voice = pickVoice();
+    const voice = pickVoice(targetLang);
     if (voice) {
       utterance.voice = voice;
       utterance.lang = voice.lang;
@@ -138,6 +173,23 @@ export function speak(text: string, options: SpeakOptions = {}): SpeakHandle {
     window.speechSynthesis.speak(utterance);
   };
 
+  const speakFrom = (offset: number) => {
+    cleanupVoicesWait();
+    if (window.speechSynthesis.getVoices().length > 0) {
+      emitUtterance(offset);
+      return;
+    }
+    // Voices load asynchronously on first call in Chrome. Wait briefly for
+    // `voiceschanged`, with a fallback timer so speech never stalls silently.
+    const start = () => {
+      cleanupVoicesWait();
+      emitUtterance(offset);
+    };
+    pendingVoicesHandler = start;
+    window.speechSynthesis.addEventListener?.('voiceschanged', start);
+    voicesWaitTimer = window.setTimeout(start, 250);
+  };
+
   // Chrome stops synthesising after roughly 15 seconds and never fires `end`.
   // Several tour lines run right at that boundary, so a periodic nudge keeps
   // the voice alive — but only while actually speaking, never while paused.
@@ -159,6 +211,7 @@ export function speak(text: string, options: SpeakOptions = {}): SpeakHandle {
     done,
     cancel: () => {
       paused = false;
+      cleanupVoicesWait();
       window.clearInterval(keepAlive);
       window.speechSynthesis.cancel();
       resolveDone();
@@ -166,6 +219,7 @@ export function speak(text: string, options: SpeakOptions = {}): SpeakHandle {
     pause: () => {
       if (paused || settled) return;
       paused = true;
+      cleanupVoicesWait();
       window.speechSynthesis.cancel();
     },
     resume: () => {
@@ -179,49 +233,4 @@ export function speak(text: string, options: SpeakOptions = {}): SpeakHandle {
 
 export function stopSpeaking(): void {
   if (isSpeechSupported()) window.speechSynthesis.cancel();
-}
-
-// ---------------------------------------------------------------------------
-// Legacy helper retained for the paintings gallery, which calls it directly.
-// ---------------------------------------------------------------------------
-export function speakText(text: string, onEnd?: () => void): SpeechSynthesisUtterance | null {
-  if (!isSpeechSupported()) {
-    onEnd?.();
-    return null;
-  }
-  const handle = speak(text);
-  if (onEnd) handle.done.then(onEnd);
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// Speech recognition (visitor questions)
-// ---------------------------------------------------------------------------
-export function createSpeechRecognition(
-  onTranscript: (text: string) => void,
-  onError?: (err: any) => void,
-) {
-  if (typeof window === 'undefined') return null;
-
-  const SpeechRecognition =
-    (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    console.warn('Web Speech API (SpeechRecognition) is not supported in this browser.');
-    return null;
-  }
-
-  const recognition = new SpeechRecognition();
-  recognition.continuous = false;
-  recognition.interimResults = false;
-  recognition.lang = 'en-US';
-
-  recognition.onresult = (event: any) => {
-    onTranscript(event.results[0][0].transcript);
-  };
-  recognition.onerror = (event: any) => {
-    console.warn('Speech recognition error:', event.error);
-    onError?.(event.error);
-  };
-
-  return recognition;
 }

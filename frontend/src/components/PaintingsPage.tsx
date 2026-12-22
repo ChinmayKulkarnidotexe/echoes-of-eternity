@@ -4,6 +4,8 @@ import type { Painting } from '../types';
 import { fetchPaintings } from '../services/api';
 import { PaintingViewer } from './Gallery/PaintingViewer';
 
+const PAINTINGS_PER_FLOOR = 4;
+
 interface Props {
   onBack: () => void;
 }
@@ -11,18 +13,30 @@ interface Props {
 export const PaintingsPage: React.FC<Props> = ({ onBack }) => {
   const [paintings, setPaintings] = useState<Painting[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [currentFloor, setCurrentFloor] = useState(0);
 
   useEffect(() => {
     fetchPaintings().then(setPaintings);
   }, []);
+
+  const totalFloors = Math.ceil(paintings.length / PAINTINGS_PER_FLOOR);
+  const floorStart = currentFloor * PAINTINGS_PER_FLOOR;
+  const floorPaintings = paintings.slice(floorStart, floorStart + PAINTINGS_PER_FLOOR);
+
+  const handleNextFloor = () => setCurrentFloor((f) => Math.min(f + 1, totalFloors - 1));
+  const handlePrevFloor = () => setCurrentFloor((f) => Math.max(f - 1, 0));
 
   // ── Full-screen 3D Grand Gallery Room ────────────────────────
   if (selectedIndex !== null && paintings.length > 0) {
     return (
       <div className="fixed inset-0 z-[200] bg-[#04050a]">
         <PaintingViewer
-          paintings={paintings}
-          initialIndex={selectedIndex}
+          paintings={floorPaintings}
+          initialIndex={Math.min(selectedIndex, floorPaintings.length - 1)}
+          currentFloor={currentFloor}
+          totalFloors={totalFloors}
+          onNextFloor={handleNextFloor}
+          onPrevFloor={handlePrevFloor}
           onClose={() => setSelectedIndex(null)}
         />
       </div>
